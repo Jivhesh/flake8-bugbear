@@ -424,6 +424,16 @@ def _is_identifier(arg: ast.expr) -> bool:
     return re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", arg.value) is not None
 
 
+def _holds_name(node: ast.AST, name: str) -> bool:
+    """Whether a display has the name itself as an item, at any depth."""
+    if isinstance(node, ast.Starred):
+        # `*name` unpacks it, but `*[name]` is `name` again.
+        return not isinstance(node.value, ast.Name) and _holds_name(node.value, name)
+    if isinstance(node, (ast.List, ast.Tuple, ast.Set, ast.Dict)):
+        return any(_holds_name(child, name) for child in ast.iter_child_nodes(node))
+    return isinstance(node, ast.Name) and node.id == name
+
+
 def _flatten_excepthandler(node: ast.expr | None) -> Iterator[ast.expr | None]:
     if not isinstance(node, ast.Tuple):
         yield node
@@ -449,7 +459,8 @@ def _may_be_exception_tuple(node: ast.expr) -> bool:
                 node.right
             )
         return isinstance(node.op, ast.Mult) and (
-            _may_be_exception_tuple(node.left) or _may_be_exception_tuple(node.right)
+            (_may_be_exception_tuple(node.left) and _may_be_number(node.right))
+            or (_may_be_number(node.left) and _may_be_exception_tuple(node.right))
         )
     if isinstance(node, ast.Tuple):
         return all(
@@ -459,6 +470,15 @@ def _may_be_exception_tuple(node: ast.expr) -> bool:
     if isinstance(node, ast.Name):
         return node.id not in BUILTIN_EXCEPTION_NAMES
     return isinstance(node, (ast.Attribute, *B030_RUNTIME_HANDLERS))
+
+
+def _may_be_number(node: ast.expr) -> bool:
+    """Whether this may be the number in `(ValueError,) * catch_errors`."""
+    if isinstance(node, ast.BinOp):
+        return _may_be_number(node.left) and _may_be_number(node.right)
+    if isinstance(node, ast.Name):
+        return node.id not in BUILTIN_EXCEPTION_NAMES
+    return not isinstance(node, (ast.List, ast.Tuple))
 
 
 def _check_redundant_excepthandlers(
@@ -2824,11 +2844,9 @@ class BugBearVisitor(ast.NodeVisitor):
         if isinstance(value, (ast.ListComp, ast.SetComp, ast.DictComp)):
             return True
         if isinstance(value, (ast.List, ast.Tuple, ast.Set, ast.Dict)):
-            # `[*group]` is a copy, but `[group]` holds the original generator.
-            return not any(
-                isinstance(child, ast.Name) and child.id == group_name
-                for child in ast.iter_child_nodes(value)
-            )
+            # `[*group]` is a copy, but `[group]` and `[(key, group)]` hold the
+            # original generator.
+            return not _holds_name(value, group_name)
         return (
             isinstance(value, ast.Call)
             and isinstance(value.func, ast.Name)

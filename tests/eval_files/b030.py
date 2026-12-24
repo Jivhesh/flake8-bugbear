@@ -108,7 +108,37 @@ except ERRORS + (ValueError,) * catch_errors:  # ok
 
 try:
     pass
+except catch_errors * ERRORS:  # ok
+    pass
+
+try:
+    pass
+except (ERRORS + (ValueError,)) * (retries + 1):  # ok
+    pass
+
+try:
+    pass
 except ERRORS + (1,):  # error # B030: 0
+    pass
+
+try:
+    pass
+except (1,) * n:  # error # B030: 0
+    pass
+
+try:
+    pass
+except n * ((1,) + ERRORS):  # error # B030: 0
+    pass
+
+try:
+    pass
+except [ValueError] * n:  # error # B030: 0
+    pass
+
+try:
+    pass
+except ValueError * n:  # error # B030: 0
     pass
 
 try:

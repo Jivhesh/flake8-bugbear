@@ -296,6 +296,11 @@ for section, group in groupby(items):
     print(group)
     print(group)
 
+for section, group in groupby(items):
+    group = [(section, [*group])]
+    print(group)
+    print(group)
+
 # These still hold the original generator
 for _, group in groupby(items):
     group = (item for item in group)
@@ -307,6 +312,14 @@ for section, group in groupby(items):
 
 for section, group in groupby(items):
     group = {"section": section, "items": group}
+    print(group)  # B031: 10, "group"
+
+for section, group in groupby(items):
+    group = [(section, group)]
+    print(group)  # B031: 10, "group"
+
+for section, group in groupby(items):
+    group = {"sections": [*[section, group]]}
     print(group)  # B031: 10, "group"
 
 # The comprehension itself still uses the group

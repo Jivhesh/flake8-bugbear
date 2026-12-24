@@ -862,6 +862,9 @@ UNRELEASED
   uses an import alias, such as ``import typing as t``.
 * B909: report mutations followed by a ``break`` that only ends an inner loop,
   such as ``for value in values:`` inside ``for values in some_dict.values():``.
+* B030: report multiplied tuples that can't be handlers, such as ``except (1,) * n:``.
+* B031: don't treat a container as a copy if the group itself is nested in it, as in
+  ``group = [(key, group)]``.
 
 26.12.23
 ~~~~~~~~
