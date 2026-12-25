@@ -116,6 +116,7 @@ B018_ARITHMETIC_OPERATORS = (
 # never calls `print`. `iter` is left out: `iter(x)` calls `x.__iter__()` right
 # away, which is what a bare `iter(x)` is usually for.
 B018_LAZY_FUNCTIONS = ("enumerate", "filter", "map", "reversed", "zip")
+B015_RAISING_OPERATORS = (ast.Lt, ast.LtE, ast.Gt, ast.GtE, ast.In, ast.NotIn)
 B018_RAISING_BLOCKS = (
     ast.Try,
     ast.With,
@@ -279,7 +280,7 @@ class BugBearChecker:
             if max_doc_length is not None and lineno in doc_lines:
                 max_length = max_doc_length
             # The last line of a file may not end with a newline.
-            length = len(no_comment_line.rstrip("\r\n"))
+            length = len(no_comment_line.rstrip())
             if length > 1.1 * max_length and no_comment_line.strip():
                 # Special case long URLS and paths to follow pycodestyle.
                 # Would use the `pycodestyle.maximum_line_length` directly but
@@ -544,6 +545,12 @@ def _to_name_str(node: ast.expr | None) -> str | None:
         return None
 
 
+def _is_string(node: ast.expr) -> bool:
+    return isinstance(node, ast.JoinedStr) or (
+        isinstance(node, ast.Constant) and isinstance(node.value, str)
+    )
+
+
 def _truthy_constant_kind(node: ast.expr) -> str | None:
     """Describe a constant that is always truthy, like `"x"` or `-1`."""
     if (
@@ -733,9 +740,15 @@ class ExceptBaseExceptionVisitor(ast.NodeVisitor):
         """If we find a corresponding `raise` or `raise e` where e was from
         `except BaseException as e:` then we mark re_raised as True and can
         stop scanning."""
-        if node.exc is None or (
-            isinstance(node.exc, ast.Name) and node.exc.id == self.root.name
+        exc = node.exc
+        if (
+            isinstance(exc, ast.Call)
+            and isinstance(exc.func, ast.Attribute)
+            and exc.func.attr == "with_traceback"
         ):
+            # `e.with_traceback(tb)` returns `e` itself
+            exc = exc.func.value
+        if node.exc is None or (isinstance(exc, ast.Name) and exc.id == self.root.name):
             self._re_raised = True
             return
         super().generic_visit(node)
@@ -2274,11 +2287,33 @@ class BugBearVisitor(ast.NodeVisitor):
             for ancestor in self.node_stack
         ):
             return
+        # An ordering or membership test raises a TypeError for types that don't
+        # support it, so directly in a `try` it may be run only to see it raise.
+        # `==` rarely raises there, and may well be a mistyped `=`.
+        statement, parent = self.node_stack[-2], self.node_stack[-3]
+        if (
+            isinstance(parent, (ast.Try, ast.TryStar))
+            and parent.handlers
+            and statement in parent.body
+            and any(isinstance(op, B015_RAISING_OPERATORS) for op in node.ops)
+        ):
+            return
         self.add_error("B015", node)
 
     def check_for_b016(self, node: ast.Raise) -> None:
+        exc = node.exc
+        # A formatted string is still a string: `raise "bad %s" % x` and
+        # `raise "bad {}".format(x)`.
+        if isinstance(exc, ast.BinOp) and isinstance(exc.op, ast.Mod):
+            exc = exc.left if _is_string(exc.left) else None
+        elif (
+            isinstance(exc, ast.Call)
+            and isinstance(exc.func, ast.Attribute)
+            and exc.func.attr == "format"
+        ):
+            exc = exc.func.value if _is_string(exc.func.value) else None
         if isinstance(
-            node.exc,
+            exc,
             (ast.JoinedStr, ast.Constant, ast.Tuple, ast.List, ast.Set, ast.Dict),
         ):
             self.add_error("B016", node)
